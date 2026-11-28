@@ -1,7 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -17,9 +16,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Resource Include="Fonts\apple.ttf">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-    </Resource>
+    <!-- Embedded and loaded via pack://application:,,,/EmojiRendering;component/Fonts/apple.ttf,
+         so the 14 MB file does not also need to be copied next to every consuming app. -->
+    <Resource Include="Fonts\apple.ttf" />
   </ItemGroup>
 
 </Project>
