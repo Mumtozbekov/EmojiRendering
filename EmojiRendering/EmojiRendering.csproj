@@ -12,7 +12,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="SkiaSharp" Version="3.116.1" />
+    <!-- 2.88.x, not 3.x: SkiaSharp 3 is binary-incompatible with packages built on 2.88
+         (e.g. LottieSharp 2.4.x, which WpfGram uses), and one process can load only one SkiaSharp. -->
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
   </ItemGroup>
 
   <ItemGroup>
