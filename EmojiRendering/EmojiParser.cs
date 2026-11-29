@@ -31,17 +31,31 @@ namespace EmojiRendering
 
             return false;
         }
-        // Parse text into segments of emojis and non-emoji text
+        /// <summary>
+        /// Splits text into emoji (one segment each) and the plain text between them. Consecutive plain
+        /// text elements are merged into one segment: a segment per character made a Run per character,
+        /// and a long text with thousands of Runs was very slow to lay out.
+        /// </summary>
         public static List<TextSegment> ParseText(string text)
         {
             var segments = new List<TextSegment>();
+            var plain = new StringBuilder();
             var enumerator = StringInfo.GetTextElementEnumerator(text);
+
+            void FlushPlain()
+            {
+                if (plain.Length == 0)
+                    return;
+                segments.Add(new TextSegment { Content = plain.ToString() });
+                plain.Clear();
+            }
 
             while (enumerator.MoveNext())
             {
                 string element = enumerator.GetTextElement();
                 if (IsEmoji(element))
                 {
+                    FlushPlain();
                     segments.Add(new TextSegment
                     {
                         Content = element,
@@ -50,12 +64,10 @@ namespace EmojiRendering
                 }
                 else
                 {
-                    segments.Add(new TextSegment
-                    {
-                        Content = element,
-                    });
+                    plain.Append(element);
                 }
             }
+            FlushPlain();
 
 
             //    // Refined emoji regex
