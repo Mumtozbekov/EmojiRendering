@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 using SkiaSharp;
+using SkiaSharp.HarfBuzz;
 
 namespace EmojiRendering
 {
@@ -97,6 +98,8 @@ namespace EmojiRendering
         }
 
         static SKTypeface? _typeface;
+        // Shapes with HarfBuzz so that multi-code-point emoji become the font's single ligature glyph.
+        static SKShaper? _shaper;
         SKPaint _paint;
         // Keyed by emoji and font size: an image rendered for one size looks blurry at another.
         static private Dictionary<string, BitmapSource>? _emojiCache;
@@ -266,23 +269,44 @@ namespace EmojiRendering
 
             try
             {
-                using var font = new SKFont(_typeface, (float)FontSize);
-                var bounds = new SKRect();
                 _paint.TextSize = (int)FontSize;
-                _paint.MeasureText(emoji, ref bounds);
+                _shaper ??= new SKShaper(_typeface);
+
+                // DrawText maps every code point to its own glyph: 👍🏽 became 👍 + a colour swatch, ❤️ a heart
+                // + a missing glyph, flags two letters. Shaping applies the font's ligatures first.
+                var shaped = _shaper.Shape(emoji, _paint);
+                if (shaped.Codepoints.Length == 0 || shaped.Codepoints.Any(glyph => glyph == 0))
+                    return null; // the font cannot draw it: the caller shows the text instead
+
+                var glyphs = shaped.Codepoints.Select(glyph => (ushort)glyph).ToArray();
+                var glyphBounds = new SKRect[glyphs.Length];
+                using (var font = _paint.ToFont())
+                    font.GetGlyphWidths(glyphs, new float[glyphs.Length], glyphBounds, _paint);
+
+                var bounds = SKRect.Empty;
+                for (int i = 0; i < glyphBounds.Length; i++)
+                {
+                    var r = glyphBounds[i];
+                    r.Offset(shaped.Points[i]);
+                    bounds = bounds.IsEmpty ? r : SKRect.Union(bounds, r);
+                }
 
                 int width = (int)Math.Ceiling(bounds.Right);
                 int height = (int)Math.Ceiling(bounds.Height);
                 if (width <= 0 || height <= 0)
                     return null;
 
-                using var bitmap = new SKBitmap(width, height);
+                using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
                 using var canvas = new SKCanvas(bitmap);
                 float baseline = (float)Math.Ceiling(-bounds.Top);
-                canvas.DrawText(emoji, 0, baseline, font, _paint);
+                canvas.DrawShapedText(_shaper, emoji, 0, baseline, _paint);
+                canvas.Flush();
 
-                using var skImage = SKImage.FromBitmap(bitmap);
-                var imgSource = skImage.ToWpfImageSource();
+                // The pixels as they are (premultiplied BGRA = Pbgra32): no PNG encode + decode per emoji,
+                // which made the first scroll through a list of thousands of emoji stutter.
+                var imgSource = BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32, null,
+                    bitmap.GetPixels(), bitmap.ByteCount, bitmap.RowBytes);
+                imgSource.Freeze();
                 _emojiCache[key] = imgSource;
                 return imgSource;
             }
