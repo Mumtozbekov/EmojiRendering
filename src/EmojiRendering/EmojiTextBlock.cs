@@ -1,16 +1,13 @@
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
-
-using SkiaSharp;
-using SkiaSharp.HarfBuzz;
 
 namespace EmojiRendering
 {
     /// <summary>
-    /// A TextBlock that draws emoji as images rendered with SkiaSharp from the bundled font.
+    /// A TextBlock that draws emoji as colour images rendered with SkiaSharp from <see cref="EmojiFont"/>.
     /// </summary>
     /// <remarks>
     /// Two ways to give it content:
@@ -23,21 +20,39 @@ namespace EmojiRendering
     /// on a parent Span rather than on a Run that may contain emoji, since such a Run is replaced.
     /// When set, it takes precedence over <see cref="Text"/>.</item>
     /// </list>
+    /// Emoji are drawn at the control's font size times the monitor's DPI scale, and drawn again when
+    /// <see cref="TextElement.FontSize"/>, the DPI or <see cref="EmojiFont"/> changes.
     /// </remarks>
     public class EmojiTextBlock : TextBlock
     {
+        private readonly List<Image> _emojiImages = new();
+        private double _dpiScale = 1.0;
+        private int _fontVersion = EmojiFont.Version;
+
         static EmojiTextBlock()
         {
             FontSizeProperty.OverrideMetadata(typeof(EmojiTextBlock), new FrameworkPropertyMetadata(
                 (double)FontSizeProperty.GetMetadata(typeof(TextBlock)).DefaultValue,
-                (o, e) => (o as EmojiTextBlock)?.OnFontSizeChanged((double)e.NewValue)));
+                (o, e) => (o as EmojiTextBlock)?.RerenderEmoji()));
+        }
+
+        /// <summary>Creates an empty EmojiTextBlock.</summary>
+        public EmojiTextBlock()
+        {
+            Loaded += OnLoaded;
+            Unloaded += OnUnloaded;
         }
 
         /// <summary>
-        /// The plain text to show, with emoji drawn as images. This hides <see cref="TextBlock.Text"/>:
-        /// set and bind this property (XAML and code on an <see cref="EmojiTextBlock"/> variable do so);
-        /// setting <see cref="TextBlock.Text"/> through a <see cref="TextBlock"/> reference bypasses emoji rendering.
+        /// The plain text to show, with emoji drawn as images. Supports OneWay and TwoWay bindings and setting
+        /// from code or XAML.
         /// </summary>
+        /// <remarks>
+        /// This hides <see cref="TextBlock.Text"/> rather than reusing it: TextBlock rewrites its own Text from its
+        /// content whenever the inlines change, so it would be overwritten with the emoji-less text as soon as the
+        /// images were inserted. Setting <see cref="TextBlock.Text"/> through a <see cref="TextBlock"/> reference
+        /// (or a style setter targeting TextBlock.Text) bypasses emoji rendering.
+        /// </remarks>
         public new string Text
         {
             get { return (string)GetValue(TextProperty); }
@@ -46,7 +61,8 @@ namespace EmojiRendering
 
         /// <summary>Identifies the <see cref="Text"/> dependency property.</summary>
         public static new readonly DependencyProperty TextProperty =
-            DependencyProperty.Register(nameof(Text), typeof(string), typeof(EmojiTextBlock), new PropertyMetadata(string.Empty, OnTextChanged));
+            DependencyProperty.Register(nameof(Text), typeof(string), typeof(EmojiTextBlock),
+                new FrameworkPropertyMetadata(string.Empty, OnContentChanged));
 
         /// <summary>
         /// Inlines to show instead of <see cref="Text"/>. They are moved into this TextBlock, so they must
@@ -60,7 +76,8 @@ namespace EmojiRendering
 
         /// <summary>Identifies the <see cref="InlinesSource"/> dependency property.</summary>
         public static readonly DependencyProperty InlinesSourceProperty =
-            DependencyProperty.Register(nameof(InlinesSource), typeof(IEnumerable<Inline>), typeof(EmojiTextBlock), new PropertyMetadata(null, OnTextChanged));
+            DependencyProperty.Register(nameof(InlinesSource), typeof(IEnumerable<Inline>), typeof(EmojiTextBlock),
+                new PropertyMetadata(null, OnContentChanged));
 
         /// <summary>
         /// Inherited attached property: when true on an inline (e.g. the Span of a spoiler), the emoji
@@ -79,46 +96,60 @@ namespace EmojiRendering
         /// <param name="value">True to hide the emoji images inside <paramref name="element"/>.</param>
         public static void SetIsEmojiHidden(DependencyObject element, bool value) => element.SetValue(IsEmojiHiddenProperty, value);
 
+        /// <summary>
+        /// The most emoji images kept in the cache shared by all EmojiTextBlocks (one per emoji and pixel size).
+        /// Least recently used images are dropped beyond it. Default 512.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is less than 1.</exception>
+        public static int CacheCapacity
+        {
+            get => EmojiImageCache.Capacity;
+            set => EmojiImageCache.Capacity = value;
+        }
+
+        /// <summary>
+        /// Replaces emoji in Runs that were added to <see cref="TextBlock.Inlines"/> after the content was set
+        /// (e.g. revealed spoiler text). Runs already processed contain no emoji, so this is safe to repeat.
+        /// </summary>
+        public void RefreshEmoji() => ReplaceEmojiInRuns(Inlines);
+
+        /// <inheritdoc/>
+        protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+        {
+            base.OnDpiChanged(oldDpi, newDpi);
+            RerenderEmoji();
+        }
+
         private static void OnIsEmojiHiddenChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             if (d is Image image && image.Tag is EmojiTag)
                 image.Visibility = (bool)e.NewValue ? Visibility.Hidden : Visibility.Visible;
         }
 
-        private static void OnTextChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        private static void OnContentChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             if (d is EmojiTextBlock emojiTextBlock)
                 emojiTextBlock.UpdateInlines();
         }
 
-        private void OnFontSizeChanged(double newValue)
+        private void OnLoaded(object sender, RoutedEventArgs e)
         {
-            if (_paint != null)
-                _paint.TextSize = (float)newValue;
-
-            // Re-render the existing emoji images at the new size (works for both content modes).
-            foreach (var image in _emojiImages)
-            {
-                if (image.Tag is EmojiTag tag)
-                {
-                    image.Source = RenderEmoji(tag.Emoji);
-                    image.Width = image.Height = FontSize + 2;
-                }
-            }
+            EmojiFont.TypefaceChanged += OnTypefaceChanged;
+            // Before it is in a window, GetDpi gives the system DPI; the monitor's may differ. The font may also
+            // have changed while this control was unloaded and not listening.
+            if (_fontVersion != EmojiFont.Version || VisualTreeHelper.GetDpi(this).DpiScaleX != _dpiScale)
+                RerenderEmoji();
         }
 
-        SKPaint _paint;
-        private readonly List<Image> _emojiImages = new();
+        // A static event keeps its subscribers alive, so listen only while loaded.
+        private void OnUnloaded(object sender, RoutedEventArgs e) => EmojiFont.TypefaceChanged -= OnTypefaceChanged;
 
-        /// <summary>Creates an empty EmojiTextBlock.</summary>
-        public EmojiTextBlock()
+        private void OnTypefaceChanged(object? sender, EventArgs e)
         {
-            _paint = new SKPaint
-            {
-                TextSize = (float)FontSize,
-                IsAntialias = true,
-                Color = SKColors.Black
-            };
+            if (Dispatcher.CheckAccess())
+                RerenderEmoji();
+            else
+                Dispatcher.BeginInvoke(new Action(RerenderEmoji));
         }
 
         private void UpdateInlines()
@@ -136,9 +167,6 @@ namespace EmojiRendering
                 return;
             }
 
-            if (string.IsNullOrEmpty(Text))
-                return;
-
             foreach (var segment in EmojiTextParser.ParseText(Text))
             {
                 if (segment.IsEmoji)
@@ -147,12 +175,6 @@ namespace EmojiRendering
                     Inlines.Add(new Run(segment.Content));
             }
         }
-
-        /// <summary>
-        /// Replaces emoji in Runs that were added to <see cref="TextBlock.Inlines"/> after the content was set
-        /// (e.g. revealed spoiler text). Runs already processed contain no emoji, so this is safe to repeat.
-        /// </summary>
-        public void RefreshEmoji() => ReplaceEmojiInRuns(Inlines);
 
         private void ReplaceEmojiInRuns(InlineCollection inlines)
         {
@@ -172,14 +194,11 @@ namespace EmojiRendering
 
         private void ReplaceEmojiInRun(InlineCollection inlines, Run run)
         {
-            if (string.IsNullOrEmpty(run.Text))
-                return;
-
             var segments = EmojiTextParser.ParseText(run.Text);
             if (!segments.Any(s => s.IsEmoji))
                 return;
 
-            var text = new System.Text.StringBuilder();
+            var text = new StringBuilder();
             void FlushText()
             {
                 if (text.Length == 0)
@@ -229,89 +248,64 @@ namespace EmojiRendering
             }
         }
 
+        /// <summary>The emoji box in DIPs: a little larger than the font size, as the glyphs fill their em square.</summary>
+        private double EmojiSize => FontSize + 2;
+
+        private int EmojiPixelSize => (int)Math.Ceiling(EmojiSize * _dpiScale);
+
+        private void UpdateRenderState()
+        {
+            _dpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            _fontVersion = EmojiFont.Version;
+        }
+
         /// <summary>An image for the emoji, or the emoji as text if it cannot be rendered.</summary>
         private Inline CreateEmojiInline(string emoji)
         {
-            var source = RenderEmoji(emoji);
+            if (_emojiImages.Count == 0)
+                UpdateRenderState();
+
+            var source = EmojiRenderer.GetImage(emoji, EmojiPixelSize, _dpiScale);
             if (source == null)
                 return new Run(emoji);
 
             var image = new Image
             {
                 Stretch = Stretch.Uniform,
-                Height = FontSize + 2,
-                Width = FontSize + 2,
+                Width = EmojiSize,
+                Height = EmojiSize,
                 Source = source,
                 Tag = new EmojiTag(emoji),
                 // Let clicks reach the surrounding inline, e.g. a Hyperlink containing the emoji.
                 IsHitTestVisible = false,
             };
-            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.Unspecified);
-            RenderOptions.SetClearTypeHint(image, ClearTypeHint.Auto);
-            RenderOptions.SetCachingHint(image, CachingHint.Cache);
             _emojiImages.Add(image);
 
             return new InlineUIContainer(image) { BaselineAlignment = BaselineAlignment.Center };
         }
 
-        private BitmapSource? RenderEmoji(string emoji)
+        /// <summary>Draws the existing emoji images again for the current font size, DPI and font.</summary>
+        private void RerenderEmoji()
         {
-            var key = new EmojiImageCache.Key(emoji, (int)FontSize);
-            if (EmojiImageCache.TryGet(key, out var cached))
-                return cached;
-
-            var rendered = EmojiFont.WithFont((typeface, shaper) => RenderEmoji(emoji, typeface, shaper));
-            EmojiImageCache.Add(key, rendered);
-            return rendered;
-        }
-
-        private BitmapSource? RenderEmoji(string emoji, SKTypeface typeface, SKShaper _shaper)
-        {
-            try
+            UpdateRenderState();
+            foreach (var image in _emojiImages.ToList())
             {
-                _paint.TextSize = (int)FontSize;
-                _paint.Typeface = typeface;
+                if (image.Tag is not EmojiTag tag)
+                    continue;
 
-                // DrawText maps every code point to its own glyph: 👍🏽 became 👍 + a colour swatch, ❤️ a heart
-                // + a missing glyph, flags two letters. Shaping applies the font's ligatures first.
-                var shaped = _shaper.Shape(emoji, _paint);
-                if (shaped.Codepoints.Length == 0 || shaped.Codepoints.Any(glyph => glyph == 0))
-                    return null; // the font cannot draw it: the caller shows the text instead
-
-                var glyphs = shaped.Codepoints.Select(glyph => (ushort)glyph).ToArray();
-                var glyphBounds = new SKRect[glyphs.Length];
-                using (var font = _paint.ToFont())
-                    font.GetGlyphWidths(glyphs, new float[glyphs.Length], glyphBounds, _paint);
-
-                var bounds = SKRect.Empty;
-                for (int i = 0; i < glyphBounds.Length; i++)
+                var source = EmojiRenderer.GetImage(tag.Emoji, EmojiPixelSize, _dpiScale);
+                if (source != null)
                 {
-                    var r = glyphBounds[i];
-                    r.Offset(shaped.Points[i]);
-                    bounds = bounds.IsEmpty ? r : SKRect.Union(bounds, r);
+                    image.Source = source;
+                    image.Width = image.Height = EmojiSize;
                 }
-
-                int width = (int)Math.Ceiling(bounds.Right);
-                int height = (int)Math.Ceiling(bounds.Height);
-                if (width <= 0 || height <= 0)
-                    return null;
-
-                using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
-                using var canvas = new SKCanvas(bitmap);
-                float baseline = (float)Math.Ceiling(-bounds.Top);
-                canvas.DrawShapedText(_shaper, emoji, 0, baseline, _paint);
-                canvas.Flush();
-
-                // The pixels as they are (premultiplied BGRA = Pbgra32): no PNG encode + decode per emoji,
-                // which made the first scroll through a list of thousands of emoji stutter.
-                var imgSource = BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32, null,
-                    bitmap.GetPixels(), bitmap.ByteCount, bitmap.RowBytes);
-                imgSource.Freeze();
-                return imgSource;
-            }
-            catch (Exception)
-            {
-                return null;
+                else if (image.Parent is InlineUIContainer container && container.SiblingInlines is { } siblings)
+                {
+                    // The new font cannot draw it: show it as text instead.
+                    siblings.InsertBefore(container, new Run(tag.Emoji));
+                    siblings.Remove(container);
+                    _emojiImages.Remove(image);
+                }
             }
         }
 
