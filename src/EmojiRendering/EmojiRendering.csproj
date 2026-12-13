@@ -1,15 +1,14 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFrameworks>net8.0-windows;net6.0-windows</TargetFrameworks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- net6.0 is out of support; it is still targeted so apps that have not moved to .NET 8 can use the package. -->
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
   </PropertyGroup>
-
-  <ItemGroup>
-    <None Remove="Fonts\apple.ttf" />
-  </ItemGroup>
 
   <ItemGroup>
     <!-- 2.88.x, not 3.x: SkiaSharp 3 is binary-incompatible with packages built on 2.88

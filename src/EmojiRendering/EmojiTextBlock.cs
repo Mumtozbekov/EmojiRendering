@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -35,12 +35,18 @@ namespace EmojiRendering
                 (o, e) => (o as EmojiTextBlock)?.OnFontSizeChanged((double)e.NewValue)));
         }
 
+        /// <summary>
+        /// The plain text to show, with emoji drawn as images. This hides <see cref="TextBlock.Text"/>:
+        /// set and bind this property (XAML and code on an <see cref="EmojiTextBlock"/> variable do so);
+        /// setting <see cref="TextBlock.Text"/> through a <see cref="TextBlock"/> reference bypasses emoji rendering.
+        /// </summary>
         public new string Text
         {
             get { return (string)GetValue(TextProperty); }
             set { SetValue(TextProperty, value); }
         }
 
+        /// <summary>Identifies the <see cref="Text"/> dependency property.</summary>
         public static new readonly DependencyProperty TextProperty =
             DependencyProperty.Register(nameof(Text), typeof(string), typeof(EmojiTextBlock), new PropertyMetadata(string.Empty, OnTextChanged));
 
@@ -54,6 +60,7 @@ namespace EmojiRendering
             set { SetValue(InlinesSourceProperty, value); }
         }
 
+        /// <summary>Identifies the <see cref="InlinesSource"/> dependency property.</summary>
         public static readonly DependencyProperty InlinesSourceProperty =
             DependencyProperty.Register(nameof(InlinesSource), typeof(IEnumerable<Inline>), typeof(EmojiTextBlock), new PropertyMetadata(null, OnTextChanged));
 
@@ -65,8 +72,13 @@ namespace EmojiRendering
             DependencyProperty.RegisterAttached("IsEmojiHidden", typeof(bool), typeof(EmojiTextBlock),
                 new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits, OnIsEmojiHiddenChanged));
 
+        /// <summary>Gets the value of the IsEmojiHidden attached property.</summary>
+        /// <param name="element">The element to read it from.</param>
         public static bool GetIsEmojiHidden(DependencyObject element) => (bool)element.GetValue(IsEmojiHiddenProperty);
 
+        /// <summary>Sets the value of the IsEmojiHidden attached property.</summary>
+        /// <param name="element">The element to set it on.</param>
+        /// <param name="value">True to hide the emoji images inside <paramref name="element"/>.</param>
         public static void SetIsEmojiHidden(DependencyObject element, bool value) => element.SetValue(IsEmojiHiddenProperty, value);
 
         private static void OnIsEmojiHiddenChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -105,6 +117,7 @@ namespace EmojiRendering
         static private Dictionary<string, BitmapSource>? _emojiCache;
         private readonly List<Image> _emojiImages = new();
 
+        /// <summary>Creates an empty EmojiTextBlock.</summary>
         public EmojiTextBlock()
         {
             if (_typeface == null)
