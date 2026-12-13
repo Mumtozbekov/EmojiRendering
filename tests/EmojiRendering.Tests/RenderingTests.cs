@@ -145,12 +145,12 @@ namespace EmojiRendering.Tests
             double dpi = VisualTreeHelper.GetDpi(block).DpiScaleX;
             var image = (Image)((InlineUIContainer)block.Inlines.Single()).Child;
 
-            Assert.Equal(22, image.Width);
             Assert.Equal((int)Math.Ceiling(22 * dpi), ((BitmapSource)image.Source).PixelWidth);
+            Assert.Equal(((BitmapSource)image.Source).PixelWidth / dpi, image.Width, 6); // shown 1:1
 
             block.FontSize = 40;
-            Assert.Equal(42, image.Width);
             Assert.Equal((int)Math.Ceiling(42 * dpi), ((BitmapSource)image.Source).PixelWidth);
+            Assert.Equal(((BitmapSource)image.Source).PixelWidth / dpi, image.Width, 6);
         });
 
         [Fact]

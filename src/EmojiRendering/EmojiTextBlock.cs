@@ -253,6 +253,12 @@ namespace EmojiRendering
 
         private int EmojiPixelSize => (int)Math.Ceiling(EmojiSize * _dpiScale);
 
+        /// <summary>
+        /// The image size in DIPs: a whole number of device pixels, so the bitmap is shown 1:1. With
+        /// <see cref="EmojiSize"/> itself, e.g. 15 DIPs at 125% = 18.75 px, the 19 px bitmap was resampled and blurry.
+        /// </summary>
+        private double ImageSize => EmojiPixelSize / _dpiScale;
+
         private void UpdateRenderState()
         {
             _dpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
@@ -272,8 +278,8 @@ namespace EmojiRendering
             var image = new Image
             {
                 Stretch = Stretch.Uniform,
-                Width = EmojiSize,
-                Height = EmojiSize,
+                Width = ImageSize,
+                Height = ImageSize,
                 Source = source,
                 Tag = new EmojiTag(emoji),
                 // Let clicks reach the surrounding inline, e.g. a Hyperlink containing the emoji.
@@ -297,7 +303,7 @@ namespace EmojiRendering
                 if (source != null)
                 {
                     image.Source = source;
-                    image.Width = image.Height = EmojiSize;
+                    image.Width = image.Height = ImageSize;
                 }
                 else if (image.Parent is InlineUIContainer container && container.SiblingInlines is { } siblings)
                 {
