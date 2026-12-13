@@ -48,9 +48,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Embedded and loaded via pack://application:,,,/EmojiRendering;component/Fonts/apple.ttf,
-         so the 14 MB file does not also need to be copied next to every consuming app. -->
-    <Resource Include="Fonts\apple.ttf" />
+    <!-- A manifest resource read with Assembly.GetManifestResourceStream (see EmojiFont): it travels inside
+         the DLL, so nothing has to be copied next to the consuming app. -->
+    <EmbeddedResource Include="Fonts\apple.ttf" LogicalName="EmojiRendering.Fonts.apple.ttf" />
   </ItemGroup>
 
 </Project>

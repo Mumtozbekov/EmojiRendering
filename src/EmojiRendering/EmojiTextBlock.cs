@@ -26,8 +26,6 @@ namespace EmojiRendering
     /// </remarks>
     public class EmojiTextBlock : TextBlock
     {
-        private const string FontUri = "pack://application:,,,/EmojiRendering;component/Fonts/apple.ttf";
-
         static EmojiTextBlock()
         {
             FontSizeProperty.OverrideMetadata(typeof(EmojiTextBlock), new FrameworkPropertyMetadata(
@@ -109,31 +107,16 @@ namespace EmojiRendering
             }
         }
 
-        static SKTypeface? _typeface;
-        // Shapes with HarfBuzz so that multi-code-point emoji become the font's single ligature glyph.
-        static SKShaper? _shaper;
         SKPaint _paint;
-        // Keyed by emoji and font size: an image rendered for one size looks blurry at another.
-        static private Dictionary<string, BitmapSource>? _emojiCache;
         private readonly List<Image> _emojiImages = new();
 
         /// <summary>Creates an empty EmojiTextBlock.</summary>
         public EmojiTextBlock()
         {
-            if (_typeface == null)
-            {
-                var stream = Application.GetResourceStream(new Uri(FontUri, UriKind.Absolute))?.Stream;
-                if (stream != null)
-                    _typeface = SKTypeface.FromStream(stream);
-            }
-
-            _emojiCache ??= new();
-
             _paint = new SKPaint
             {
                 TextSize = (float)FontSize,
                 IsAntialias = true,
-                Typeface = _typeface,
                 Color = SKColors.Black
             };
         }
@@ -273,17 +256,21 @@ namespace EmojiRendering
 
         private BitmapSource? RenderEmoji(string emoji)
         {
-            if (_typeface == null || _emojiCache == null)
-                return null;
-
-            string key = $"{emoji}|{FontSize:0.##}";
-            if (_emojiCache.TryGetValue(key, out var cached))
+            var key = new EmojiImageCache.Key(emoji, (int)FontSize);
+            if (EmojiImageCache.TryGet(key, out var cached))
                 return cached;
 
+            var rendered = EmojiFont.WithFont((typeface, shaper) => RenderEmoji(emoji, typeface, shaper));
+            EmojiImageCache.Add(key, rendered);
+            return rendered;
+        }
+
+        private BitmapSource? RenderEmoji(string emoji, SKTypeface typeface, SKShaper _shaper)
+        {
             try
             {
                 _paint.TextSize = (int)FontSize;
-                _shaper ??= new SKShaper(_typeface);
+                _paint.Typeface = typeface;
 
                 // DrawText maps every code point to its own glyph: 👍🏽 became 👍 + a colour swatch, ❤️ a heart
                 // + a missing glyph, flags two letters. Shaping applies the font's ligatures first.
@@ -320,7 +307,6 @@ namespace EmojiRendering
                 var imgSource = BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32, null,
                     bitmap.GetPixels(), bitmap.ByteCount, bitmap.RowBytes);
                 imgSource.Freeze();
-                _emojiCache[key] = imgSource;
                 return imgSource;
             }
             catch (Exception)
